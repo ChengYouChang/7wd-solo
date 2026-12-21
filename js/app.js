@@ -159,19 +159,39 @@
   }
 
   function header() {
-    const l = leader();
     const deckInfo = S.screen === 'game' ? `<span class="pill">牌庫 ${S.deck.length}/12</span>` : '';
     const ageInfo = S.screen === 'game' ? `<span class="pill age">時代 ${['', 'I', 'II', 'III'][S.age]}</span>` : '';
     return `
       <header class="bar">
-        ${l ? `<button class="lead-btn" data-act="showLeader" aria-label="看領袖卡">
-                 <img src="assets/cards/l-${S.leader}.webp" alt=""><span>${esc(l.name)}</span></button>` : '<span class="brand">七大奇蹟對決・單人</span>'}
+        <span class="brand">七大奇蹟對決・單人</span>
         <div class="bar-right">
           ${ageInfo}${deckInfo}
           <button class="icon" data-act="undo" ${H.length ? '' : 'disabled'} aria-label="上一步">↶</button>
           <button class="icon" data-act="menu" aria-label="選單">☰</button>
         </div>
       </header>`;
+  }
+
+  // The opponent stays on screen once chosen, like a player across the table.
+  function opponent() {
+    const l = leader();
+    if (!l || S.screen === 'leader') return '';
+    const active = S.screen === 'game' && S.phase === 'leader';
+    const waiting = S.screen === 'game' && S.phase === 'player';
+    const state = active ? '領袖行動中' : waiting ? '等你行動' : '你的對手';
+    const syms = l.extraTurn.length ? l.extraTurn.map(k => symImg(k, 'inline')).join('') : '<span class="none">無</span>';
+    return `
+      <div class="opponent ${active ? 'active' : ''} ${waiting ? 'waiting' : ''}">
+        <button class="opp-card" data-act="showLeader" aria-label="看${esc(l.name)}的領袖卡">
+          <img src="assets/cards/l-${S.leader}.webp" alt="">
+        </button>
+        <div class="opp-info">
+          <div class="opp-state">${state}</div>
+          <div class="opp-name">${esc(l.name)}</div>
+          <div class="opp-row">${chip(l.color)}</div>
+          <div class="opp-row">多一回合 ${syms}</div>
+        </div>
+      </div>`;
   }
 
   // ---------- screens ----------
@@ -242,8 +262,9 @@
     const items = setupItems();
     const checks = S.checks || [];
     const list = items.map((t, i) => `
-      <li class="${checks[i] ? 'done' : ''}">
-        <button class="check" data-act="check" data-i="${i}" aria-label="完成第 ${i + 1} 項" aria-pressed="${!!checks[i]}">${checks[i] ? '✓' : ''}</button>
+      <li class="${checks[i] ? 'done' : ''}" data-act="check" data-i="${i}"
+          role="checkbox" tabindex="0" aria-checked="${!!checks[i]}">
+        <span class="check" aria-hidden="true">${checks[i] ? '✓' : ''}</span>
         <div>${t}</div>
       </li>`).join('');
     return `
@@ -416,7 +437,7 @@
       case 'end': body = screenEnd(); break;
       default: body = screenHome();
     }
-    $app().innerHTML = (S.screen === 'home' ? '' : header()) + `<main>${body}</main>` + modalHtml();
+    $app().innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) + `<main>${body}</main>` + modalHtml();
     // A flip animation plays once; don't replay it after a reload.
     if (S.anim) { S.anim = null; save(); }
     keepAwake();
@@ -470,6 +491,10 @@
   // ---------- boot ----------
   load();
   document.addEventListener('click', onClick);
+  document.addEventListener('keydown', e => {
+    const el = e.target.closest && e.target.closest('[role=checkbox][data-act=check]');
+    if (el && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A.toggleCheck(+el.dataset.i); }
+  });
   document.addEventListener('visibilitychange', keepAwake);
   render();
 
