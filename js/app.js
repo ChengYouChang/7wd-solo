@@ -1,0 +1,482 @@
+(function () {
+  'use strict';
+
+  const D = window.DATA;
+  const KEY = '7wd-solo-v1';
+  const MAX_HISTORY = 200;
+  const DEC = Object.fromEntries(D.decisions.map(d => [d.id, d]));
+
+  // ---------- state ----------
+  let S = freshState();
+  let H = [];          // undo stack: JSON snapshots of S
+  let modal = null;    // UI-only: 'leader' | 'rules' | 'menu' | 'confirmNew'
+
+  function freshState() {
+    return { screen: 'home' };
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return;
+      const v = JSON.parse(raw);
+      if (v && v.S && v.S.screen) { S = v.S; H = Array.isArray(v.H) ? v.H : []; }
+    } catch (e) { /* ignore broken save */ }
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ S, H })); } catch (e) { /* storage full or blocked */ }
+  }
+
+  // Every game action goes through commit() so it can be undone.
+  function commit(fn) {
+    H.push(JSON.stringify(S));
+    if (H.length > MAX_HISTORY) H.shift();
+    S.notice = null;
+    fn(S);
+    save();
+    render();
+  }
+
+  function undo() {
+    if (!H.length) return;
+    S = JSON.parse(H.pop());
+    S.anim = null;
+    save();
+    render();
+  }
+
+  function shuffle(a) {
+    a = a.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // ---------- game actions ----------
+  const A = {
+    newGame() {
+      commit(s => { Object.keys(s).forEach(k => delete s[k]); s.screen = 'pick'; });
+    },
+    pickLeader(id, random) {
+      commit(s => { s.leader = id; s.screen = 'leader'; s.anim = random ? 'flip' : null; });
+    },
+    randomLeader() {
+      const ids = D.leaderOrder;
+      A.pickLeader(ids[Math.floor(Math.random() * ids.length)], true);
+    },
+    backToPick() { commit(s => { s.screen = 'pick'; s.anim = null; }); },
+    toSetup() { commit(s => { s.screen = 'setup'; s.anim = null; s.checks = s.checks || []; }); },
+    toggleCheck(i) {
+      // Checklist ticks are not worth an undo step.
+      S.checks = S.checks || [];
+      S.checks[i] = !S.checks[i];
+      save();
+      render();
+    },
+    startGame() {
+      commit(s => {
+        s.screen = 'game';
+        s.age = 1;
+        s.phase = 'ageStart';
+        s.deck = shuffle(D.decisions.map(d => d.id));
+        s.discard = [];
+        s.current = null;
+        s.leaderDrawn = false;
+        s.extra = false;
+        s.turns = 0;
+      });
+    },
+    ageFirst(who) {
+      commit(s => {
+        s.phase = who === 'leader' ? 'leader' : 'player';
+        s.leaderDrawn = false;
+      });
+    },
+    draw() {
+      commit(s => {
+        if (s.current) s.discard.push(s.current);
+        s.current = null;
+        if (!s.deck.length) {
+          s.deck = shuffle(s.discard);
+          s.discard = [];
+          s.notice = '決策卡翻完了，已把 12 張重新洗成新牌庫。';
+        }
+        s.current = s.deck.pop();
+        s.leaderDrawn = true;
+        s.turns = (s.turns || 0) + 1;
+        const c = DEC[s.current];
+        s.extra = !!(c.symbol && D.leaders[s.leader].extraTurn.includes(c.symbol));
+      });
+    },
+    leaderDone() { commit(s => { s.phase = 'player'; s.leaderDrawn = false; s.extra = false; }); },
+    playerDone() { commit(s => { s.phase = 'leader'; s.leaderDrawn = false; s.extra = false; }); },
+    endAge() {
+      commit(s => {
+        if (s.age >= 3) { s.screen = 'end'; s.endMode = 'civil'; return; }
+        s.age += 1;
+        s.phase = 'ageStart';
+        s.leaderDrawn = false;
+        s.extra = false;
+      });
+    },
+    supremacy() { commit(s => { s.screen = 'end'; s.endMode = 'supremacy'; }); }
+  };
+
+  // ---------- helpers ----------
+  const $app = () => document.getElementById('app');
+  const leader = () => D.leaders[S.leader];
+
+  function esc(t) {
+    return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  function chip(colorKey, extra) {
+    const c = D.colors[colorKey];
+    return `<span class="chip"><i style="background:${c.css}"></i>${esc(c.label)}${extra ? `<em>${esc(extra)}</em>` : ''}</span>`;
+  }
+
+  function symImg(key, cls) {
+    const s = D.symbols[key];
+    return `<img class="sym ${cls || ''}" src="${s.img}" alt="${esc(s.name)}">`;
+  }
+
+  function leaderFacts(id) {
+    const l = D.leaders[id];
+    const prog = l.progress.map(p => D.progress[p]).join('、');
+    const extra = l.extraTurn.length
+      ? `決策卡出現 ${l.extraTurn.map(k => symImg(k, 'inline')).join(' 或 ')} 時多一回合`
+      : '沒有多一回合的符號';
+    return `
+      <ul class="facts">
+        <li><b>偏好顏色：</b>${chip(l.color)}</li>
+        <li><b>起始進步標記：</b>${esc(prog)}</li>
+        <li><b>多一回合：</b>${extra}</li>
+        ${l.bonus ? `<li><b>額外分數：</b>${esc(l.bonus)}</li>` : ''}
+      </ul>`;
+  }
+
+  function header() {
+    const l = leader();
+    const deckInfo = S.screen === 'game' ? `<span class="pill">牌庫 ${S.deck.length}/12</span>` : '';
+    const ageInfo = S.screen === 'game' ? `<span class="pill age">時代 ${['', 'I', 'II', 'III'][S.age]}</span>` : '';
+    return `
+      <header class="bar">
+        ${l ? `<button class="lead-btn" data-act="showLeader" aria-label="看領袖卡">
+                 <img src="assets/cards/l-${S.leader}.webp" alt=""><span>${esc(l.name)}</span></button>` : '<span class="brand">七大奇蹟對決・單人</span>'}
+        <div class="bar-right">
+          ${ageInfo}${deckInfo}
+          <button class="icon" data-act="undo" ${H.length ? '' : 'disabled'} aria-label="上一步">↶</button>
+          <button class="icon" data-act="menu" aria-label="選單">☰</button>
+        </div>
+      </header>`;
+  }
+
+  // ---------- screens ----------
+  function screenHome() {
+    return `
+      <section class="home">
+        <img class="hero" src="assets/cards/l-back.webp" alt="7 Wonders Duel Solo">
+        <h1>七大奇蹟對決・單人模式</h1>
+        <p>桌上照常擺牌，這個網頁幫你翻決策卡、操作領袖。</p>
+        <button class="btn primary" data-act="newGame">開始新遊戲</button>
+        <button class="btn ghost" data-act="rules">規則速查</button>
+      </section>`;
+  }
+
+  function screenPick() {
+    const thumbs = D.leaderOrder.map(id => `
+      <button class="thumb" data-act="pick" data-id="${id}">
+        <img src="assets/cards/l-${id}.webp" alt="${esc(D.leaders[id].name)}">
+        <span>${esc(D.leaders[id].name)}</span>
+      </button>`).join('');
+    return `
+      <section>
+        <h2>選擇對手</h2>
+        <button class="btn primary" data-act="random">隨機抽一位領袖</button>
+        <p class="hint">或直接指定：</p>
+        <div class="thumbs">${thumbs}</div>
+      </section>`;
+  }
+
+  function screenLeader() {
+    const flip = S.anim === 'flip';
+    return `
+      <section>
+        <div class="flipwrap ${flip ? 'flipping' : ''}">
+          <div class="flipper">
+            <img class="card leader-card front" src="assets/cards/l-${S.leader}.webp" alt="${esc(leader().name)}">
+            ${flip ? '<img class="card leader-card back" src="assets/cards/l-back.webp" alt="">' : ''}
+          </div>
+        </div>
+        <h2 class="center">${esc(leader().name)} <small>${esc(leader().en)}</small></h2>
+        ${leaderFacts(S.leader)}
+        <button class="btn primary" data-act="toSetup">下一步：開局設置</button>
+        <button class="btn ghost" data-act="backToPick">換一位</button>
+      </section>`;
+  }
+
+  function setupItems() {
+    const l = leader();
+    const prog = l.progress.map(p => D.progress[p]).join('、');
+    return [
+      '照一般規則擺好時代 I 的卡牌結構，你坐在面對第一排的那一側。',
+      '結構左邊是你的城市，右邊是領袖的城市；領袖卡放在領袖城市。',
+      '你拿 7 元，領袖 0 元。',
+      `把領袖的進步標記（${esc(prog)}）給領袖，再照一般規則在版圖上擺進步標記。`,
+      '奇蹟：洗勻翻 3 張，你選 2 張、第 3 張給領袖。再做一次，你 4 張、領袖 2 張。',
+      `領袖的 2 張奇蹟視為已建造，只馬上結算這 4 種效果：
+        <ul class="sub">
+          <li>軍事：照數量移動軍事指示物。</li>
+          <li>金幣：從銀行給領袖。</li>
+          <li>你失去金幣：你照數量付給銀行。</li>
+          <li>進步標記：從開局棄掉的進步標記隨機抽 1 個給領袖。</li>
+        </ul>
+        其他效果不管；奇蹟上的分數最後照算。`
+    ];
+  }
+
+  function screenSetup() {
+    const items = setupItems();
+    const checks = S.checks || [];
+    const list = items.map((t, i) => `
+      <li class="${checks[i] ? 'done' : ''}">
+        <button class="check" data-act="check" data-i="${i}" aria-pressed="${!!checks[i]}">${checks[i] ? '✓' : ''}</button>
+        <div>${t}</div>
+      </li>`).join('');
+    return `
+      <section>
+        <h2>開局設置</h2>
+        <p class="hint">決策卡由網頁幫你洗好，不用準備。</p>
+        <ol class="checklist">${list}</ol>
+        <button class="btn primary" data-act="startGame">開始時代 I</button>
+      </section>`;
+  }
+
+  function decisionPanel(c) {
+    const l = leader();
+    const dirText = c.dir === 'LtoR'
+      ? '<span class="arrow">→</span> 從結構<b>左邊</b>往右找'
+      : '<span class="arrow">←</span> 從結構<b>右邊</b>往左找';
+    const order = c.order.map(k => `<li>${k === 'L' ? chip(l.color, '領袖色') : chip(k)}</li>`).join('');
+    return `
+      <div class="panel">
+        <div class="dir">${dirText}</div>
+        <ol class="order">${order}
+          <li class="fallback">都沒有：拿這個方向上第一張能拿的牌</li>
+        </ol>
+        <p class="small">領袖免費建造（不付任何費用），把牌放進領袖城市並執行效果。
+        領袖湊成一對科學符號時，從這個方向拿第一個能拿的進步標記。</p>
+      </div>`;
+  }
+
+  function screenGame() {
+    let body = '';
+    const l = leader();
+
+    if (S.phase === 'ageStart') {
+      if (S.age === 1) {
+        body = `
+          <div class="stage">
+            <h2>時代 I 開始</h2>
+            <p>時代 I 永遠由領袖先手。</p>
+            <button class="btn primary" data-act="ageFirst" data-who="leader">開始：領袖先手</button>
+          </div>`;
+      } else {
+        body = `
+          <div class="stage">
+            <h2>時代 ${S.age === 2 ? 'II' : 'III'} 開始</h2>
+            <ol class="plain">
+              <li>照一般規則擺好時代 ${S.age === 2 ? 'II' : 'III'} 的卡牌結構。</li>
+              <li>軍事落後的一方決定誰先手；軍事指示物在正中間時，由上一時代最後行動的一方決定。</li>
+              <li>輪到領袖決定時，它一定選自己先手。</li>
+            </ol>
+            <button class="btn primary" data-act="ageFirst" data-who="leader">領袖先手</button>
+            <button class="btn" data-act="ageFirst" data-who="player">我先手</button>
+          </div>`;
+      }
+    } else if (S.phase === 'leader') {
+      if (!S.leaderDrawn) {
+        body = `
+          <div class="stage">
+            <h2>領袖的回合</h2>
+            <button class="deckbtn" data-act="draw" aria-label="翻決策卡">
+              <img class="card dec-card" src="assets/cards/d-back.webp" alt="">
+              <span>點一下翻決策卡</span>
+            </button>
+          </div>`;
+      } else {
+        const c = DEC[S.current];
+        body = `
+          <div class="stage">
+            <h2>領袖的回合</h2>
+            <img class="card dec-card reveal" src="assets/cards/d-${c.id}.webp" alt="決策卡">
+            ${decisionPanel(c)}
+            ${S.extra
+              ? `<div class="extra">${symImg(c.symbol)}<div><b>多一回合！</b><br>這張卡的符號和${esc(l.name)}相同，領袖拿完牌後再行動一次。</div></div>
+                 <button class="btn primary" data-act="draw">領袖再一回合：翻下一張</button>`
+              : `<button class="btn primary" data-act="leaderDone">領袖拿好了，換我</button>`}
+          </div>`;
+      }
+    } else if (S.phase === 'player') {
+      body = `
+        <div class="stage">
+          <h2>你的回合</h2>
+          <ul class="plain">
+            <li>照一般規則行動：建造、棄牌換錢或蓋奇蹟。</li>
+            <li>缺的資源向銀行買，價格要把<b>領袖城市</b>的棕色、灰色牌也算進去。</li>
+            <li>你的奇蹟讓你多一回合的話，就繼續行動，做完再按下面。</li>
+          </ul>
+          <button class="btn primary" data-act="playerDone">我做完了，換領袖</button>
+        </div>`;
+    }
+
+    const footer = S.phase === 'ageStart' ? '' : `
+      <div class="footer-actions">
+        <button class="btn small" data-act="endAge">${S.age < 3 ? '這個時代的牌拿完了' : '時代 III 結束，算分'}</button>
+        <button class="btn small" data-act="supremacy">有人軍事或科學勝利</button>
+      </div>`;
+
+    return `<section class="game">${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ''}${body}${footer}</section>`;
+  }
+
+  function screenEnd() {
+    const l = leader();
+    if (S.endMode === 'supremacy') {
+      return `
+        <section class="stage">
+          <h2>遊戲結束</h2>
+          <p>軍事或科學霸權當場獲勝，不用算分。</p>
+          <button class="btn primary" data-act="newGame">再玩一局</button>
+        </section>`;
+    }
+    return `
+      <section class="stage">
+        <h2>文明勝利：算分</h2>
+        <p>你和領袖都照一般規則算分：</p>
+        <ul class="plain">
+          <li>藍、綠、黃、紫牌上的分數</li>
+          <li>奇蹟上的分數（領袖的 2 張奇蹟也算）</li>
+          <li>進步標記的分數</li>
+          <li>金幣每 3 元 1 分</li>
+          <li>軍事分數</li>
+          ${l.bonus ? `<li class="bonus">${esc(l.name)}：領袖再加 5 分</li>` : ''}
+        </ul>
+        <p class="small">同分時，藍牌分數高的一方獲勝。</p>
+        <button class="btn primary" data-act="newGame">再玩一局</button>
+      </section>`;
+  }
+
+  function modalHtml() {
+    if (!modal) return '';
+    let inner = '';
+    if (modal === 'leader' && S.leader) {
+      inner = `<img class="card leader-card" src="assets/cards/l-${S.leader}.webp" alt="">${leaderFacts(S.leader)}`;
+    } else if (modal === 'rules') {
+      inner = `
+        <h2>規則速查</h2>
+        <ul class="plain">
+          <li>時代 I 領袖先手；時代 II、III 輪到領袖決定時，它都選自己先手。</li>
+          <li>領袖每回合翻一張決策卡：照箭頭方向，依序找第 1、2、3 順位顏色的牌，拿第一張符合的。</li>
+          <li>白色人像格 = 這位領袖的顏色。三種都沒有時，拿箭頭方向上第一張能拿的牌。</li>
+          <li>決策卡的符號和領袖卡一樣時，領袖多一回合。</li>
+          <li>領袖永遠免費建造；你缺資源時，價格要算進領袖城市的資源。</li>
+          <li>領袖湊成科學配對：照箭頭方向拿第一個能拿的進步標記。</li>
+          <li>領袖只有開局那 2 張奇蹟，不會再蓋奇蹟。</li>
+          <li>決策卡翻完時，把用過的全部洗成新牌庫。</li>
+          <li>結束方式和一般規則一樣：軍事、科學，或打完時代 III 算分。</li>
+        </ul>`;
+    } else if (modal === 'menu') {
+      inner = `
+        <h2>選單</h2>
+        <button class="btn" data-act="rules">規則速查</button>
+        ${S.leader ? '<button class="btn" data-act="showLeader">看領袖卡</button>' : ''}
+        <button class="btn danger" data-act="confirmNew">開新遊戲</button>`;
+    } else if (modal === 'confirmNew') {
+      inner = `
+        <h2>開新遊戲？</h2>
+        <p>目前這局的進度會清掉，按「上一步」也回不來。</p>
+        <button class="btn danger" data-act="doNew">清掉並開新遊戲</button>
+        <button class="btn" data-act="closeModal">取消</button>`;
+    }
+    return `<div class="modal" data-act="closeModal"><div class="sheet" data-stop>${inner}
+      <button class="btn ghost" data-act="closeModal">關閉</button></div></div>`;
+  }
+
+  // ---------- render ----------
+  function render() {
+    let body = '';
+    switch (S.screen) {
+      case 'pick': body = screenPick(); break;
+      case 'leader': body = screenLeader(); break;
+      case 'setup': body = screenSetup(); break;
+      case 'game': body = screenGame(); break;
+      case 'end': body = screenEnd(); break;
+      default: body = screenHome();
+    }
+    $app().innerHTML = (S.screen === 'home' ? '' : header()) + `<main>${body}</main>` + modalHtml();
+    // A flip animation plays once; don't replay it after a reload.
+    if (S.anim) { S.anim = null; save(); }
+    keepAwake();
+  }
+
+  function onClick(e) {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    // Clicks inside a modal sheet should not close it unless they hit a real button.
+    if (el.classList.contains('modal') && e.target.closest('[data-stop]')) return;
+    const act = el.dataset.act;
+    switch (act) {
+      case 'newGame': modal = null; A.newGame(); break;
+      case 'pick': A.pickLeader(el.dataset.id, false); break;
+      case 'random': A.randomLeader(); break;
+      case 'backToPick': A.backToPick(); break;
+      case 'toSetup': A.toSetup(); break;
+      case 'check': A.toggleCheck(+el.dataset.i); break;
+      case 'startGame': A.startGame(); break;
+      case 'ageFirst': A.ageFirst(el.dataset.who); break;
+      case 'draw': A.draw(); break;
+      case 'leaderDone': A.leaderDone(); break;
+      case 'playerDone': A.playerDone(); break;
+      case 'endAge': A.endAge(); break;
+      case 'supremacy': A.supremacy(); break;
+      case 'undo': undo(); break;
+      case 'menu': modal = 'menu'; render(); break;
+      case 'rules': modal = 'rules'; render(); break;
+      case 'showLeader': modal = 'leader'; render(); break;
+      case 'confirmNew': modal = 'confirmNew'; render(); break;
+      case 'doNew': modal = null; S = freshState(); H = []; save(); A.newGame(); break;
+      case 'closeModal': modal = null; render(); break;
+    }
+  }
+
+  // Keep the phone screen on while a game is running.
+  let wakeLock = null;
+  async function keepAwake() {
+    const want = S.screen === 'game' && document.visibilityState === 'visible';
+    try {
+      if (want && !wakeLock && navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } else if (!want && wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+    } catch (e) { wakeLock = null; }
+  }
+
+  // ---------- boot ----------
+  load();
+  document.addEventListener('click', onClick);
+  document.addEventListener('visibilitychange', keepAwake);
+  render();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  // exposed for tests
+  window.__solo = { get S() { return S; }, get H() { return H; }, A, undo, render, DEC };
+})();
