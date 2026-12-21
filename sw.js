@@ -1,5 +1,5 @@
 // 換了卡片圖或新增檔案時，把版本號加一。
-const CACHE = '7wd-solo-v1';
+const CACHE = '7wd-solo-v2';
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/app.js',
   'assets/bg.webp', 'assets/sym-dot.webp', 'assets/sym-triangle.webp',

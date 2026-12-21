@@ -243,7 +243,7 @@
     const checks = S.checks || [];
     const list = items.map((t, i) => `
       <li class="${checks[i] ? 'done' : ''}">
-        <button class="check" data-act="check" data-i="${i}" aria-pressed="${!!checks[i]}">${checks[i] ? '✓' : ''}</button>
+        <button class="check" data-act="check" data-i="${i}" aria-label="完成第 ${i + 1} 項" aria-pressed="${!!checks[i]}">${checks[i] ? '✓' : ''}</button>
         <div>${t}</div>
       </li>`).join('');
     return `
