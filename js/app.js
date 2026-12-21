@@ -101,11 +101,14 @@
         if (s.current) s.discard.push(s.current);
         s.current = null;
         if (!s.deck.length) {
-          s.deck = shuffle(s.discard);
+          // The next deck order was fixed when the last card came out, so undo + redraw gives the same card.
+          s.deck = s.nextDeck || shuffle(s.discard);
+          s.nextDeck = null;
           s.discard = [];
           s.notice = '決策卡翻完了，已把 12 張重新洗成新牌庫。';
         }
         s.current = s.deck.pop();
+        if (!s.deck.length) s.nextDeck = shuffle(D.decisions.map(d => d.id));
         s.leaderDrawn = true;
         s.turns = (s.turns || 0) + 1;
         const c = DEC[s.current];
@@ -116,6 +119,7 @@
     playerDone() { commit(s => { s.phase = 'leader'; s.leaderDrawn = false; s.extra = false; }); },
     endAge() {
       commit(s => {
+        s.lastActor = s.phase === 'leader' ? 'leader' : 'player';
         if (s.age >= 3) { s.screen = 'end'; s.endMode = 'civil'; return; }
         s.age += 1;
         s.phase = 'ageStart';
@@ -123,7 +127,7 @@
         s.extra = false;
       });
     },
-    supremacy() { commit(s => { s.screen = 'end'; s.endMode = 'supremacy'; }); }
+    supremacy(winner) { commit(s => { s.screen = 'end'; s.endMode = 'supremacy'; s.winner = winner; }); }
   };
 
   // ---------- helpers ----------
@@ -241,15 +245,17 @@
     return [
       '照一般規則擺好時代 I 的卡牌結構，你坐在面對第一排的那一側。',
       '結構左邊是你的城市，右邊是領袖的城市；領袖卡放在領袖城市。',
-      '你拿 7 元，領袖 0 元。',
+      l.progress.includes('Agriculture')
+        ? '你拿 7 元，領袖 0 元；領袖的農業標記立刻給領袖 6 元，所以領袖從 6 元開始。'
+        : '你拿 7 元，領袖 0 元。',
       `把領袖的進步標記（${esc(prog)}）給領袖，再照一般規則在版圖上擺進步標記。`,
       '奇蹟：洗勻翻 3 張，你選 2 張、第 3 張給領袖。再做一次，你 4 張、領袖 2 張。',
       `領袖的 2 張奇蹟視為已建造，只馬上結算這 4 種效果：
         <ul class="sub">
-          <li>軍事：照數量移動軍事指示物。</li>
+          <li>軍事：照數量把指示物往你這邊推。推進掠奪區時，你照標記失去金幣，再把那個掠奪標記移出遊戲。</li>
           <li>金幣：從銀行給領袖。</li>
           <li>你失去金幣：你照數量付給銀行。</li>
-          <li>進步標記：從開局棄掉的進步標記隨機抽 1 個給領袖。</li>
+          <li>進步標記：從開局棄掉的進步標記隨機抽 1 個給領袖。抽到農業時領袖拿 6 元。</li>
         </ul>
         其他效果不管；奇蹟上的分數最後照算。`
     ];
@@ -277,14 +283,33 @@
     const dirText = c.dir === 'LtoR'
       ? '<span class="arrow">→</span> 從結構<b>左邊</b>往右找'
       : '<span class="arrow">←</span> 從結構<b>右邊</b>往左找';
-    const order = c.order.map(k => `<li>${k === 'L' ? chip(l.color, '領袖色') : chip(k)}</li>`).join('');
+    const label = k => {
+      const key = k === 'L' ? l.color : k;
+      const notes = [];
+      if (k === 'L') notes.push('領袖色');
+      if (key === 'purple' && S.age < 3) notes.push('時代 III 才有');
+      return chip(key, notes.join('，'));
+    };
+    const order = c.order.map(k => `<li>${label(k)}</li>`).join('');
+    const strat = l.progress.includes('Strategy')
+      ? '<li><b>戰略：</b>領袖每張紅牌多 1 個盾牌。</li>' : '';
     return `
       <div class="panel">
         <div class="dir">${dirText}</div>
         <ol class="order">${order}
           <li class="fallback">都沒有：拿這個方向上第一張能拿的牌</li>
         </ol>
-        <p class="small">領袖免費建造並執行效果。湊成科學配對時，照這個方向拿第一個進步標記。</p>
+        <details class="after">
+          <summary>領袖拿牌之後</summary>
+          <ul>
+            ${strat}
+            <li>翻開因此露出來的蓋牌。</li>
+            <li>領袖免費建造，牌放進領袖城市。</li>
+            <li>紅牌：推軍事指示物，進掠奪區你就失去金幣。${l.progress.includes('Strategy') ? '' : '領袖有戰略標記時盾牌 +1。'}</li>
+            <li>黃牌、公會、進步標記給的金幣都給領袖。</li>
+            <li>湊成科學配對：照這個方向，從你看過去的進步標記那排拿第一個。</li>
+          </ul>
+        </details>
       </div>`;
   }
 
@@ -305,8 +330,9 @@
             <h2>時代 ${S.age === 2 ? 'II' : 'III'} 開始</h2>
             <ol class="plain">
               <li>照一般規則擺好時代 ${S.age === 2 ? 'II' : 'III'} 的卡牌結構。</li>
-              <li>軍事落後的一方決定誰先手；軍事指示物在正中間時，由上一時代最後行動的一方決定。</li>
-              <li>輪到領袖決定時，它一定選自己先手。</li>
+              <li><b>領袖軍事落後：</b>領袖決定，它一定選自己先手。</li>
+              <li><b>你軍事落後：</b>你決定誰先手。</li>
+              <li><b>指示物在正中間：</b>上一時代最後行動的是${S.lastActor === 'leader' ? '<b>領袖</b>，所以領袖先手' : S.lastActor === 'player' ? '<b>你</b>，所以你決定' : '那一方，由他決定'}。</li>
             </ol>
           </div>`;
       }
@@ -326,7 +352,7 @@
             <img class="card dec-card reveal" src="assets/cards/d-${c.id}.webp" alt="決策卡">
             ${decisionPanel(c)}
             ${S.extra
-              ? `<div class="extra">${symImg(c.symbol)}<div><b>多一回合！</b>符號和${esc(l.name)}相同，領袖拿完牌後再翻一張。</div></div>`
+              ? `<div class="extra">${symImg(c.symbol)}<div><b>多一回合！</b>符號和${esc(l.name)}相同，領袖拿完牌後再翻一張。<br><small>如果領袖拿的是這個時代最後一張，多一回合作廢，改按「時代 結束」。</small></div></div>`
               : ''}
           </div>`;
       }
@@ -337,7 +363,10 @@
           <ul class="plain">
             <li>照一般規則行動：建造、棄牌換錢或蓋奇蹟。</li>
             <li>缺的資源向銀行買，價格要把<b>領袖城市</b>的棕色、灰色牌也算進去。</li>
-            <li>你的奇蹟讓你多一回合的話，就繼續行動，做完再按下面。</li>
+            ${l.progress.includes('Economy')
+              ? '<li class="warn"><b>經濟：</b>你買資源付的錢全部給領袖，不是給銀行。</li>'
+              : '<li>領袖之後拿到經濟標記的話，你買資源的錢要給領袖。</li>'}
+            <li>你的奇蹟讓你多一回合的話，就繼續行動，做完再按下面。這個時代最後一張牌被拿走時，多一回合作廢。</li>
           </ul>
         </div>`;
     }
@@ -351,7 +380,8 @@
       return `
         <section class="stage">
           <h2>遊戲結束</h2>
-          <p>軍事或科學霸權當場獲勝，不用算分。</p>
+          <p class="result">${S.winner === 'leader' ? `${esc(l.name)}以軍事或科學勝利。` : S.winner === 'player' ? '你以軍事或科學勝利！' : '軍事或科學霸權當場獲勝。'}</p>
+          <p>不用算分。</p>
         </section>`;
     }
     return `
@@ -359,14 +389,15 @@
         <h2>文明勝利：算分</h2>
         <p>你和領袖都照一般規則算分：</p>
         <ul class="plain">
-          <li>藍、綠、黃、紫牌上的分數</li>
+          <li>藍、綠、黃牌上的分數</li>
+          <li>公會：照一般規則比較兩邊城市（包括領袖城市）。領袖開局的 2 張奇蹟算已建造。</li>
           <li>奇蹟上的分數（領袖的 2 張奇蹟也算）</li>
           <li>進步標記的分數</li>
           <li>金幣每 3 元 1 分</li>
           <li>軍事分數</li>
           ${l.bonus ? `<li class="bonus">${esc(l.name)}：領袖再加 5 分</li>` : ''}
         </ul>
-        <p class="small">同分時，藍牌分數高的一方獲勝。</p>
+        <p class="small">同分時，藍牌分數高的一方獲勝；還是同分就共享勝利。</p>
       </section>`;
   }
 
@@ -414,6 +445,8 @@
           <li>白色人像格 = 這位領袖的顏色。三種都沒有時，拿箭頭方向上第一張能拿的牌。</li>
           <li>決策卡的符號和領袖卡一樣時，領袖多一回合。</li>
           <li>領袖永遠免費建造；你缺資源時，價格要算進領袖城市的資源。</li>
+          <li>領袖有經濟標記時，你買資源付的錢給領袖；有戰略標記時，領袖每張紅牌多 1 個盾牌。</li>
+          <li>時代最後一張牌被拿走時，還沒用的多一回合作廢。</li>
           <li>領袖湊成科學配對：照箭頭方向拿第一個能拿的進步標記。</li>
           <li>領袖只有開局那 2 張奇蹟，不會再蓋奇蹟。</li>
           <li>決策卡翻完時，把用過的全部洗成新牌庫。</li>
@@ -423,7 +456,9 @@
       inner = `
         <h2>時代或遊戲結束</h2>
         <button class="btn" data-act="endAge">${S.age < 3 ? `時代 ${S.age === 1 ? 'I' : 'II'} 的牌拿完了` : '時代 III 結束，算分'}</button>
-        <button class="btn" data-act="supremacy">有人軍事或科學勝利</button>`;
+        <p class="small">有人達成軍事或科學勝利：</p>
+        <button class="btn" data-act="supremacy" data-who="player">我勝利</button>
+        <button class="btn" data-act="supremacy" data-who="leader">${esc(leader().name)}勝利</button>`;
     } else if (modal === 'menu') {
       inner = `
         <h2>選單</h2>
@@ -480,7 +515,7 @@
       case 'leaderDone': A.leaderDone(); break;
       case 'playerDone': A.playerDone(); break;
       case 'endAge': modal = null; A.endAge(); break;
-      case 'supremacy': modal = null; A.supremacy(); break;
+      case 'supremacy': modal = null; A.supremacy(el.dataset.who); break;
       case 'gameMenu': modal = 'gameMenu'; render(); break;
       case 'undo': undo(); break;
       case 'menu': modal = 'menu'; render(); break;
