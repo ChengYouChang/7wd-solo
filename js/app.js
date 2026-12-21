@@ -9,7 +9,8 @@
   // ---------- state ----------
   let S = freshState();
   let H = [];          // undo stack: JSON snapshots of S
-  let modal = null;    // UI-only: 'leader' | 'rules' | 'menu' | 'confirmNew'
+  let modal = null;
+  let lastView = '';    // UI-only: 'leader' | 'rules' | 'menu' | 'confirmNew'
 
   function freshState() {
     return { screen: 'home' };
@@ -201,7 +202,6 @@
         <img class="hero" src="assets/cards/l-back.webp" alt="7 Wonders Duel Solo">
         <h1>七大奇蹟對決・單人模式</h1>
         <p>桌上照常擺牌，這個網頁幫你翻決策卡、操作領袖。</p>
-        <button class="btn primary" data-act="newGame">開始新遊戲</button>
         <button class="btn ghost" data-act="rules">規則速查</button>
       </section>`;
   }
@@ -215,8 +215,7 @@
     return `
       <section>
         <h2>選擇對手</h2>
-        <button class="btn primary" data-act="random">隨機抽一位領袖</button>
-        <p class="hint">或直接指定：</p>
+        <p class="hint">點下方按鈕隨機抽，或直接點一位指定：</p>
         <div class="thumbs">${thumbs}</div>
       </section>`;
   }
@@ -233,8 +232,6 @@
         </div>
         <h2 class="center">${esc(leader().name)} <small>${esc(leader().en)}</small></h2>
         ${leaderFacts(S.leader)}
-        <button class="btn primary" data-act="toSetup">下一步：開局設置</button>
-        <button class="btn ghost" data-act="backToPick">換一位</button>
       </section>`;
   }
 
@@ -272,7 +269,6 @@
         <h2>開局設置</h2>
         <p class="hint">決策卡由網頁幫你洗好，不用準備。</p>
         <ol class="checklist">${list}</ol>
-        <button class="btn primary" data-act="startGame">開始時代 I</button>
       </section>`;
   }
 
@@ -288,8 +284,7 @@
         <ol class="order">${order}
           <li class="fallback">都沒有：拿這個方向上第一張能拿的牌</li>
         </ol>
-        <p class="small">領袖免費建造（不付任何費用），把牌放進領袖城市並執行效果。
-        領袖湊成一對科學符號時，從這個方向拿第一個能拿的進步標記。</p>
+        <p class="small">領袖免費建造並執行效果。湊成科學配對時，照這個方向拿第一個進步標記。</p>
       </div>`;
   }
 
@@ -303,7 +298,6 @@
           <div class="stage">
             <h2>時代 I 開始</h2>
             <p>時代 I 永遠由領袖先手。</p>
-            <button class="btn primary" data-act="ageFirst" data-who="leader">開始：領袖先手</button>
           </div>`;
       } else {
         body = `
@@ -314,15 +308,12 @@
               <li>軍事落後的一方決定誰先手；軍事指示物在正中間時，由上一時代最後行動的一方決定。</li>
               <li>輪到領袖決定時，它一定選自己先手。</li>
             </ol>
-            <button class="btn primary" data-act="ageFirst" data-who="leader">領袖先手</button>
-            <button class="btn" data-act="ageFirst" data-who="player">我先手</button>
           </div>`;
       }
     } else if (S.phase === 'leader') {
       if (!S.leaderDrawn) {
         body = `
           <div class="stage">
-            <h2>領袖的回合</h2>
             <button class="deckbtn" data-act="draw" aria-label="翻決策卡">
               <img class="card dec-card" src="assets/cards/d-back.webp" alt="">
               <span>點一下翻決策卡</span>
@@ -332,13 +323,11 @@
         const c = DEC[S.current];
         body = `
           <div class="stage">
-            <h2>領袖的回合</h2>
             <img class="card dec-card reveal" src="assets/cards/d-${c.id}.webp" alt="決策卡">
             ${decisionPanel(c)}
             ${S.extra
-              ? `<div class="extra">${symImg(c.symbol)}<div><b>多一回合！</b><br>這張卡的符號和${esc(l.name)}相同，領袖拿完牌後再行動一次。</div></div>
-                 <button class="btn primary" data-act="draw">領袖再一回合：翻下一張</button>`
-              : `<button class="btn primary" data-act="leaderDone">領袖拿好了，換我</button>`}
+              ? `<div class="extra">${symImg(c.symbol)}<div><b>多一回合！</b>符號和${esc(l.name)}相同，領袖拿完牌後再翻一張。</div></div>`
+              : ''}
           </div>`;
       }
     } else if (S.phase === 'player') {
@@ -350,17 +339,10 @@
             <li>缺的資源向銀行買，價格要把<b>領袖城市</b>的棕色、灰色牌也算進去。</li>
             <li>你的奇蹟讓你多一回合的話，就繼續行動，做完再按下面。</li>
           </ul>
-          <button class="btn primary" data-act="playerDone">我做完了，換領袖</button>
         </div>`;
     }
 
-    const footer = S.phase === 'ageStart' ? '' : `
-      <div class="footer-actions">
-        <button class="btn small" data-act="endAge">${S.age < 3 ? '這個時代的牌拿完了' : '時代 III 結束，算分'}</button>
-        <button class="btn small" data-act="supremacy">有人軍事或科學勝利</button>
-      </div>`;
-
-    return `<section class="game">${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ''}${body}${footer}</section>`;
+    return `<section class="game">${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ''}${body}</section>`;
   }
 
   function screenEnd() {
@@ -370,7 +352,6 @@
         <section class="stage">
           <h2>遊戲結束</h2>
           <p>軍事或科學霸權當場獲勝，不用算分。</p>
-          <button class="btn primary" data-act="newGame">再玩一局</button>
         </section>`;
     }
     return `
@@ -386,8 +367,37 @@
           ${l.bonus ? `<li class="bonus">${esc(l.name)}：領袖再加 5 分</li>` : ''}
         </ul>
         <p class="small">同分時，藍牌分數高的一方獲勝。</p>
-        <button class="btn primary" data-act="newGame">再玩一局</button>
       </section>`;
+  }
+
+  // The buttons that move the game on live in a bar fixed to the bottom of
+  // the screen, so they are always reachable without scrolling.
+  function actionBar() {
+    const b = (act, label, cls, extra) =>
+      `<button class="btn ${cls || ''}" data-act="${act}" ${extra || ''}>${label}</button>`;
+    const more = '<button class="btn more" data-act="gameMenu" aria-label="時代結束或遊戲結束"><span>時代</span><span>結束</span></button>';
+    let html = '';
+    switch (S.screen) {
+      case 'home': html = b('newGame', '開始新遊戲', 'primary'); break;
+      case 'pick': html = b('random', '隨機抽一位領袖', 'primary'); break;
+      case 'leader': html = b('backToPick', '換一位', 'ghost narrow') + b('toSetup', '下一步：開局設置', 'primary'); break;
+      case 'setup': html = b('startGame', '開始時代 I', 'primary'); break;
+      case 'end': html = b('newGame', '再玩一局', 'primary'); break;
+      case 'game':
+        if (S.phase === 'ageStart') {
+          html = S.age === 1
+            ? b('ageFirst', '開始：領袖先手', 'primary', 'data-who="leader"')
+            : b('ageFirst', '我先手', '', 'data-who="player"') + b('ageFirst', '領袖先手', 'primary', 'data-who="leader"');
+        } else if (S.phase === 'leader') {
+          html = (!S.leaderDrawn ? b('draw', '翻決策卡', 'primary')
+            : S.extra ? b('draw', '多一回合：再翻一張', 'primary')
+            : b('leaderDone', '領袖拿好了，換我', 'primary')) + more;
+        } else {
+          html = b('playerDone', '我做完了，換領袖', 'primary') + more;
+        }
+        break;
+    }
+    return html ? `<nav class="actionbar">${html}</nav>` : '';
   }
 
   function modalHtml() {
@@ -409,6 +419,11 @@
           <li>決策卡翻完時，把用過的全部洗成新牌庫。</li>
           <li>結束方式和一般規則一樣：軍事、科學，或打完時代 III 算分。</li>
         </ul>`;
+    } else if (modal === 'gameMenu') {
+      inner = `
+        <h2>時代或遊戲結束</h2>
+        <button class="btn" data-act="endAge">${S.age < 3 ? `時代 ${S.age === 1 ? 'I' : 'II'} 的牌拿完了` : '時代 III 結束，算分'}</button>
+        <button class="btn" data-act="supremacy">有人軍事或科學勝利</button>`;
     } else if (modal === 'menu') {
       inner = `
         <h2>選單</h2>
@@ -437,7 +452,10 @@
       case 'end': body = screenEnd(); break;
       default: body = screenHome();
     }
-    $app().innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) + `<main>${body}</main>` + modalHtml();
+    $app().innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) +
+      `<main>${body}</main>` + actionBar() + modalHtml();
+    const view = [S.screen, S.phase, S.age, S.current, S.leaderDrawn].join('|');
+    if (view !== lastView) { lastView = view; window.scrollTo(0, 0); }
     // A flip animation plays once; don't replay it after a reload.
     if (S.anim) { S.anim = null; save(); }
     keepAwake();
@@ -461,8 +479,9 @@
       case 'draw': A.draw(); break;
       case 'leaderDone': A.leaderDone(); break;
       case 'playerDone': A.playerDone(); break;
-      case 'endAge': A.endAge(); break;
-      case 'supremacy': A.supremacy(); break;
+      case 'endAge': modal = null; A.endAge(); break;
+      case 'supremacy': modal = null; A.supremacy(); break;
+      case 'gameMenu': modal = 'gameMenu'; render(); break;
       case 'undo': undo(); break;
       case 'menu': modal = 'menu'; render(); break;
       case 'rules': modal = 'rules'; render(); break;
