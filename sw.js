@@ -1,8 +1,8 @@
 // 換了卡片圖或新增檔案時，把版本號加一。
-const CACHE = '7wd-solo-v2';
+const CACHE = '7wd-solo-v3';
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/style.css', 'js/data.js', 'js/app.js',
-  'assets/bg.webp', 'assets/sym-dot.webp', 'assets/sym-triangle.webp',
+  'assets/parchment.webp', 'assets/sym-dot.webp', 'assets/sym-triangle.webp',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/apple-touch-icon.png',
   'assets/cards/d-back.webp',
   'assets/cards/d-d01.webp',
@@ -26,7 +26,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
