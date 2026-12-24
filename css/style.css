@@ -245,3 +245,235 @@ h2 small { font-size: 14px; color: var(--ink-soft); font-weight: normal; }
 .extra small { color: var(--ink-soft); }
 .warn { background: #fff3c4; border-left: 4px solid var(--gold); padding: 4px 8px; border-radius: 6px; list-style-position: inside; }
 .result { font-size: 20px; font-weight: bold; text-align: center; }
+
+/* ---------- modal button row ---------- */
+.btn-row { display: flex; gap: 8px; margin-top: 6px; }
+.btn-row .btn { margin: 0; flex: 1 1 0; padding: 11px 8px; font-size: 16px; }
+
+/* ---------- scorepad (7WD official style) ---------- */
+.end-stage { padding-top: 2px; }
+.scorecard {
+  background: rgba(252, 245, 224, 0.94);
+  border: 2px solid #2b1e10;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, .25);
+}
+.scorepad {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.scorepad th, .scorepad td {
+  border: 1px solid rgba(43, 30, 16, .55);
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+.scorepad thead th { border-top: 0; border-bottom: 2px solid #2b1e10; }
+.scorepad th:first-child { width: 92px; border-left: 0; }
+.scorepad th:last-child, .scorepad td:last-child { border-right: 0; }
+
+.th-city {
+  background: #2b1e10;
+  height: 40px;
+}
+.th-city svg { width: 38px; height: 22px; display: block; margin: 0 auto; }
+.th-side {
+  background: rgba(255, 252, 242, .85);
+  font-size: 17px;
+  font-weight: bold;
+  color: var(--ink);
+  padding: 6px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cat-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px 5px 8px;
+  text-align: left;
+}
+.cat-icon {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cat-icon svg { width: 24px; height: 24px; display: block; }
+.cat-text {
+  font-size: 14px;
+  font-weight: bold;
+  color: var(--ink);
+  line-height: 1.15;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.coin-toggle {
+  padding: 1px 5px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 1.3;
+  color: var(--ink);
+  background: rgba(255, 250, 235, .85);
+  border: 1px solid var(--gold-dark);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.coin-toggle.on {
+  color: #fff8e6;
+  background: var(--teal);
+  border-color: #12494a;
+}
+
+/* Row tints matching the official scorepad */
+.row-blue     { background: rgba(65, 128, 195, .26); }
+.row-green    { background: rgba(72, 146, 86, .24); }
+.row-yellow   { background: rgba(232, 194, 58, .26); }
+.row-purple   { background: rgba(126, 88, 166, .25); }
+.row-wonder   { background: rgba(145, 160, 174, .26); }
+.row-progress { background: rgba(86, 152, 92, .24); }
+.row-coin     { background: rgba(214, 184, 72, .26); }
+.row-military { background: rgba(182, 98, 88, .26); }
+.row-bonus    { background: rgba(184, 137, 47, .24); }
+
+.row-blue.tiebreak {
+  box-shadow: inset 0 0 0 2px #1f57a6;
+}
+
+.score-cell { position: relative; }
+.score-input {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 20px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: center;
+  padding: 0 6px;
+  border-radius: 0;
+  outline: none;
+}
+.score-input::placeholder { color: rgba(59, 42, 23, .3); font-weight: normal; }
+.score-input:focus {
+  background: rgba(255, 255, 255, .65);
+  box-shadow: inset 0 0 0 2px var(--teal);
+}
+.coin-vp {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-soft);
+  line-height: 1;
+  padding-bottom: 4px;
+  margin-top: -4px;
+  font-variant-numeric: tabular-nums;
+}
+.score-static {
+  height: 36px;
+  font-size: 18px;
+  font-weight: bold;
+  color: var(--ink-soft);
+}
+.score-static.bonus-val { color: var(--gold-dark); }
+
+.row-total th, .row-total td {
+  border-top: 2px solid #2b1e10;
+  border-bottom: 0;
+}
+.th-sigma {
+  background: #2b1e10;
+  color: #f6ebcd;
+  font-size: 22px;
+  font-weight: bold;
+  height: 44px;
+}
+.total-val {
+  background: rgba(255, 252, 242, .9);
+  font-size: 23px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.total-val.is-win {
+  background: #fff1b8;
+  color: #6b4506;
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+
+.score-verdict {
+  padding: 10px 12px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: bold;
+  color: var(--ink-soft);
+  background: rgba(239, 227, 194, .85);
+  border-top: 2px solid #2b1e10;
+}
+.score-verdict.win-player { background: #d6efe9; color: #12494a; }
+.score-verdict.win-leader { background: #f6dec8; color: #7a2618; }
+.score-verdict.win-tie    { background: #fff3c4; color: #6b4506; }
+
+.score-tools {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+.score-rules { flex: 1 1 auto; margin-top: 0; }
+.clear-btn {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.clear-btn:disabled { opacity: .4; cursor: default; }
+
+/* ---------- supremacy card ---------- */
+.supremacy-card {
+  margin-top: 12px;
+  padding: 18px 14px;
+  border-radius: var(--radius);
+  border: 2px solid var(--ink);
+  background: var(--panel);
+  text-align: center;
+}
+.supremacy-card .result { margin: 10px 0 4px; }
+.sup-badge {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #2b1e10;
+  background: #3b2a17;
+}
+.sup-military .sup-badge { background: #7f1b18; }
+.sup-science .sup-badge  { background: #165928; }
+.sup-badge svg { width: 36px; height: 36px; }
+
+@media (max-height: 760px) {
+  .scorepad th:first-child { width: 86px; }
+  .th-city { height: 34px; }
+  .score-input { height: 35px; font-size: 18px; }
+  .cat-cell { padding: 3px 4px 3px 6px; }
+  .cat-icon { flex-basis: 20px; width: 20px; height: 20px; }
+  .cat-icon svg { width: 20px; height: 20px; }
+  .th-sigma { height: 38px; font-size: 20px; }
+  .total-val { font-size: 20px; }
+  .score-verdict { padding: 7px 10px; font-size: 14px; }
+}

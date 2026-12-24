@@ -120,14 +120,45 @@
     endAge() {
       commit(s => {
         s.lastActor = s.phase === 'leader' ? 'leader' : 'player';
-        if (s.age >= 3) { s.screen = 'end'; s.endMode = 'civil'; return; }
+        if (s.age >= 3) {
+          s.screen = 'end';
+          s.endMode = 'civil';
+          s.scores = { player: {}, leader: {} };
+          s.scoreCoinMode = 'vp';
+          return;
+        }
         s.age += 1;
         s.phase = 'ageStart';
         s.leaderDrawn = false;
         s.extra = false;
       });
     },
-    supremacy(winner) { commit(s => { s.screen = 'end'; s.endMode = 'supremacy'; s.winner = winner; }); }
+    supremacy(winner, kind) {
+      commit(s => {
+        s.screen = 'end';
+        s.endMode = 'supremacy';
+        s.winner = winner;
+        s.supremacyKind = kind || null;
+      });
+    },
+    openScoreboard() {
+      commit(s => {
+        s.screen = 'end';
+        s.endMode = 'civil';
+        s.scores = s.scores || { player: {}, leader: {} };
+        s.scoreCoinMode = s.scoreCoinMode || 'vp';
+      });
+    },
+    toggleCoinMode() {
+      S.scoreCoinMode = S.scoreCoinMode === 'coins' ? 'vp' : 'coins';
+      save();
+      render();
+    },
+    clearScores() {
+      commit(s => {
+        s.scores = { player: {}, leader: {} };
+      });
+    }
   };
 
   // ---------- helpers ----------
@@ -374,30 +405,240 @@
     return `<section class="game">${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ''}${body}</section>`;
   }
 
+  const SCORE_ROWS = [
+    { key: 'blue',     label: '藍牌', cls: 'row-blue',     icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><rect x="6" y="3" width="16" height="22" rx="2" fill="#1f57a6" stroke="#2b1e10" stroke-width="1.6"/></svg>' },
+    { key: 'green',    label: '綠牌', cls: 'row-green',    icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><rect x="6" y="3" width="16" height="22" rx="2" fill="#2e8b3e" stroke="#2b1e10" stroke-width="1.6"/></svg>' },
+    { key: 'yellow',   label: '黃牌', cls: 'row-yellow',   icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><rect x="6" y="3" width="16" height="22" rx="2" fill="#e9b318" stroke="#2b1e10" stroke-width="1.6"/></svg>' },
+    { key: 'purple',   label: '紫牌', cls: 'row-purple',   icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><rect x="6" y="3" width="16" height="22" rx="2" fill="#6c3a9a" stroke="#2b1e10" stroke-width="1.6"/></svg>' },
+    { key: 'wonder',   label: '奇蹟', cls: 'row-wonder',   icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><polygon points="14,3 3,22 14,25" fill="#efc332" stroke="#2b1e10" stroke-width="1.4" stroke-linejoin="round"/><polygon points="14,3 25,22 14,25" fill="#85511d" stroke="#2b1e10" stroke-width="1.4" stroke-linejoin="round"/></svg>' },
+    { key: 'progress', label: '進步', cls: 'row-progress', icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10.5" fill="#2b7a3d" stroke="#2b1e10" stroke-width="1.6"/><circle cx="14" cy="14" r="6.8" fill="none" stroke="#a6dca8" stroke-width="1.3"/></svg>' },
+    { key: 'coin',     label: '金幣', cls: 'row-coin',     icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10.5" fill="#e5b82e" stroke="#2b1e10" stroke-width="1.6"/><circle cx="14" cy="14" r="6.8" fill="none" stroke="#9e7410" stroke-width="1.4"/></svg>' },
+    { key: 'military', label: '軍事', cls: 'row-military', icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10.5" fill="#b3261e" stroke="#2b1e10" stroke-width="1.6"/><path d="M9 9l10 10M19 9L9 19" stroke="#f6ebcd" stroke-width="2.2" stroke-linecap="round"/><path d="M8 12l4-4M20 12l-4-4" stroke="#f6ebcd" stroke-width="1.4" stroke-linecap="round"/></svg>' }
+  ];
+
+  const ICON_CITY = '<svg viewBox="0 0 36 22" aria-hidden="true"><path d="M3 19V11l4-3 4 3v8zM12 19v-9h3V7l2-2 2 2v3h3v9zM22 19l6-11 6 11z" fill="#f6ebcd"/></svg>';
+  const ICON_BONUS = '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10.5" fill="#b8892f" stroke="#2b1e10" stroke-width="1.6"/><path d="M14 7.5l2 4.2 4.6.6-3.4 3.2.8 4.6L14 17.9 10 20.1l.8-4.6-3.4-3.2 4.6-.6z" fill="#fff8e6"/></svg>';
+  const ICON_LAUREL = '<svg viewBox="0 0 36 36" aria-hidden="true"><g fill="#f2c94c" stroke="#2b1e10" stroke-width="0.9"><path d="M16 29c-6-1.5-10-6.5-10-13 0-4.5 2-8.5 5.5-10.5l1.2 1.8C10 9 8.5 12.2 8.5 16c0 5.2 3.2 9.2 8.2 10.6z"/><path d="M20 29c6-1.5 10-6.5 10-13 0-4.5-2-8.5-5.5-10.5l-1.2 1.8c2.7 1.7 4.2 4.9 4.2 8.7 0 5.2-3.2 9.2-8.2 10.6z"/><ellipse cx="7.5" cy="14" rx="2.3" ry="4" transform="rotate(-22 7.5 14)"/><ellipse cx="8.2" cy="20" rx="2.3" ry="4" transform="rotate(-48 8.2 20)"/><ellipse cx="12" cy="25" rx="2.2" ry="3.8" transform="rotate(-70 12 25)"/><ellipse cx="10.2" cy="9.2" rx="2.1" ry="3.5" transform="rotate(10 10.2 9.2)"/><ellipse cx="28.5" cy="14" rx="2.3" ry="4" transform="rotate(22 28.5 14)"/><ellipse cx="27.8" cy="20" rx="2.3" ry="4" transform="rotate(48 27.8 20)"/><ellipse cx="24" cy="25" rx="2.2" ry="3.8" transform="rotate(70 24 25)"/><ellipse cx="25.8" cy="9.2" rx="2.1" ry="3.5" transform="rotate(-10 25.8 9.2)"/></g></svg>';
+
+  function rawScoreVal(scores, side, key) {
+    const v = scores && scores[side] ? scores[side][key] : '';
+    return v === undefined || v === null ? '' : String(v);
+  }
+
+  function rowPoints(scores, side, key, coinMode) {
+    const raw = rawScoreVal(scores, side, key);
+    const n = raw === '' ? 0 : parseInt(raw, 10) || 0;
+    if (key === 'coin' && coinMode === 'coins') return Math.floor(n / 3);
+    return n;
+  }
+
+  function calcScore() {
+    const l = leader();
+    const scores = S.scores || { player: {}, leader: {} };
+    const coinMode = S.scoreCoinMode || 'vp';
+    const bonus = l && l.bonus ? 5 : 0;
+    let playerTotal = 0;
+    let leaderTotal = bonus;
+    let hasAny = false;
+
+    for (const r of SCORE_ROWS) {
+      if (rawScoreVal(scores, 'player', r.key) !== '' || rawScoreVal(scores, 'leader', r.key) !== '') {
+        hasAny = true;
+      }
+      playerTotal += rowPoints(scores, 'player', r.key, coinMode);
+      leaderTotal += rowPoints(scores, 'leader', r.key, coinMode);
+    }
+
+    const playerBlue = rowPoints(scores, 'player', 'blue', coinMode);
+    const leaderBlue = rowPoints(scores, 'leader', 'blue', coinMode);
+    const playerCoinVp = rowPoints(scores, 'player', 'coin', coinMode);
+    const leaderCoinVp = rowPoints(scores, 'leader', 'coin', coinMode);
+
+    let winner = null; // 'player' | 'leader' | 'tie' | null
+    let tiebreaker = false;
+    let text = '';
+
+    if (!hasAny) {
+      text = bonus
+        ? `填入各項分數即可自動計分（已計入${l.name} +5 分）`
+        : '填入各項分數，自動計算總分與勝負';
+    } else if (playerTotal > leaderTotal) {
+      winner = 'player';
+      text = `你獲勝！（${playerTotal} : ${leaderTotal}，贏 ${playerTotal - leaderTotal} 分）`;
+    } else if (leaderTotal > playerTotal) {
+      winner = 'leader';
+      text = `${l.name}獲勝（${playerTotal} : ${leaderTotal}，差 ${leaderTotal - playerTotal} 分）`;
+    } else if (playerBlue > leaderBlue) {
+      winner = 'player';
+      tiebreaker = true;
+      text = `同分 ${playerTotal} 分，你藍牌較高獲勝（藍牌 ${playerBlue} : ${leaderBlue}）`;
+    } else if (leaderBlue > playerBlue) {
+      winner = 'leader';
+      tiebreaker = true;
+      text = `同分 ${playerTotal} 分，${l.name}藍牌較高獲勝（藍牌 ${playerBlue} : ${leaderBlue}）`;
+    } else {
+      winner = 'tie';
+      tiebreaker = true;
+      text = `平手！雙方共享勝利（${playerTotal} : ${leaderTotal}）`;
+    }
+
+    return {
+      playerTotal, leaderTotal, playerBlue, leaderBlue,
+      playerCoinVp, leaderCoinVp, bonus, hasAny, winner, tiebreaker, text
+    };
+  }
+
+  function syncScoreDom() {
+    const r = calcScore();
+    const pEl = document.querySelector('[data-total="player"]');
+    const lEl = document.querySelector('[data-total="leader"]');
+    const vEl = document.querySelector('[data-verdict]');
+    const blueRow = document.querySelector('[data-score-row="blue"]');
+    const clearBtn = document.querySelector('[data-act="clearScores"]');
+    const pCoinEl = document.querySelector('[data-coin-vp="player"]');
+    const lCoinEl = document.querySelector('[data-coin-vp="leader"]');
+
+    if (pEl) {
+      pEl.textContent = String(r.playerTotal);
+      pEl.classList.toggle('is-win', r.winner === 'player');
+    }
+    if (lEl) {
+      lEl.textContent = String(r.leaderTotal);
+      lEl.classList.toggle('is-win', r.winner === 'leader');
+    }
+    if (vEl) {
+      vEl.textContent = r.text;
+      vEl.className = 'score-verdict' + (r.winner ? ` win-${r.winner}` : '');
+    }
+    if (blueRow) {
+      blueRow.classList.toggle('tiebreak', r.tiebreaker);
+    }
+    if (clearBtn) {
+      clearBtn.disabled = !r.hasAny;
+    }
+    if (pCoinEl) {
+      pCoinEl.textContent = `= ${r.playerCoinVp} 分`;
+    }
+    if (lCoinEl) {
+      lCoinEl.textContent = `= ${r.leaderCoinVp} 分`;
+    }
+  }
+
   function screenEnd() {
     const l = leader();
     if (S.endMode === 'supremacy') {
+      const kindLabel = S.supremacyKind === 'military' ? '軍事勝利'
+        : S.supremacyKind === 'science' ? '科學勝利' : '軍事或科學勝利';
+      const badgeCls = S.supremacyKind === 'military' ? 'sup-military'
+        : S.supremacyKind === 'science' ? 'sup-science' : 'sup-any';
+      const msg = S.winner === 'leader' ? `${esc(l.name)}達成${kindLabel}。`
+        : S.winner === 'player' ? `你達成${kindLabel}！`
+        : `${kindLabel}當場獲勝。`;
       return `
         <section class="stage">
           <h2>遊戲結束</h2>
-          <p class="result">${S.winner === 'leader' ? `${esc(l.name)}以軍事或科學勝利。` : S.winner === 'player' ? '你以軍事或科學勝利！' : '軍事或科學霸權當場獲勝。'}</p>
-          <p>不用算分。</p>
+          <div class="supremacy-card ${badgeCls}">
+            <div class="sup-badge">${ICON_LAUREL}</div>
+            <p class="result">${msg}</p>
+            <p class="small">霸權勝利不用算分。</p>
+          </div>
+          <button class="btn ghost small" data-act="openScoreboard">仍要打開計分板</button>
         </section>`;
     }
+
+    const scores = S.scores || { player: {}, leader: {} };
+    const coinMode = S.scoreCoinMode || 'vp';
+    const r = calcScore();
+    const rowCount = SCORE_ROWS.length;
+
+    const rowsHtml = SCORE_ROWS.map((row, idx) => {
+      const pVal = rawScoreVal(scores, 'player', row.key);
+      const lVal = rawScoreVal(scores, 'leader', row.key);
+      const isCoin = row.key === 'coin';
+      const coinToggle = isCoin
+        ? `<button type="button" class="coin-toggle ${coinMode === 'coins' ? 'on' : ''}" data-act="toggleCoinMode" aria-label="切換金幣輸入方式">${coinMode === 'coins' ? '元÷3' : '填分'}</button>`
+        : '';
+      const placeholder = isCoin && coinMode === 'coins' ? '元' : '0';
+      const pHint = isCoin && coinMode === 'coins' ? `<span class="coin-vp" data-coin-vp="player">= ${r.playerCoinVp} 分</span>` : '';
+      const lHint = isCoin && coinMode === 'coins' ? `<span class="coin-vp" data-coin-vp="leader">= ${r.leaderCoinVp} 分</span>` : '';
+      const tieCls = row.key === 'blue' && r.tiebreaker ? ' tiebreak' : '';
+
+      return `
+        <tr class="${row.cls}${tieCls}" data-score-row="${row.key}">
+          <th scope="row">
+            <div class="cat-cell">
+              <span class="cat-icon">${row.icon}</span>
+              <span class="cat-text">${row.label}${coinToggle}</span>
+            </div>
+          </th>
+          <td class="score-cell">
+            <input class="score-input" type="text" inputmode="numeric" pattern="[0-9]*"
+              autocomplete="off" enterkeyhint="next"
+              data-side="player" data-key="${row.key}" data-order="${idx}"
+              aria-label="你的${row.label}分數" placeholder="${placeholder}" value="${esc(pVal)}">
+            ${pHint}
+          </td>
+          <td class="score-cell">
+            <input class="score-input" type="text" inputmode="numeric" pattern="[0-9]*"
+              autocomplete="off" enterkeyhint="${idx === rowCount - 1 ? 'done' : 'next'}"
+              data-side="leader" data-key="${row.key}" data-order="${rowCount + idx}"
+              aria-label="${esc(l.name)}的${row.label}分數" placeholder="${placeholder}" value="${esc(lVal)}">
+            ${lHint}
+          </td>
+        </tr>`;
+    }).join('');
+
+    const bonusRow = r.bonus ? `
+      <tr class="row-bonus">
+        <th scope="row">
+          <div class="cat-cell">
+            <span class="cat-icon">${ICON_BONUS}</span>
+            <span class="cat-text">加分</span>
+          </div>
+        </th>
+        <td class="score-static">—</td>
+        <td class="score-static bonus-val">+${r.bonus}</td>
+      </tr>` : '';
+
     return `
-      <section class="stage">
-        <h2>文明勝利：算分</h2>
-        <p>你和領袖都照一般規則算分：</p>
-        <ul class="plain">
-          <li>藍、綠、黃牌上的分數</li>
-          <li>公會：照一般規則比較兩邊城市（包括領袖城市）。領袖開局的 2 張奇蹟算已建造。</li>
-          <li>奇蹟上的分數（領袖的 2 張奇蹟也算）</li>
-          <li>進步標記的分數</li>
-          <li>金幣每 3 元 1 分</li>
-          <li>軍事分數</li>
-          ${l.bonus ? `<li class="bonus">${esc(l.name)}：領袖再加 5 分</li>` : ''}
-        </ul>
-        <p class="small">同分時，藍牌分數高的一方獲勝；還是同分就共享勝利。</p>
+      <section class="stage end-stage">
+        <div class="scorecard">
+          <table class="scorepad" aria-label="七大奇蹟對決計分板">
+            <thead>
+              <tr>
+                <th scope="col" class="th-city" aria-label="計分項目">${ICON_CITY}</th>
+                <th scope="col" class="th-side">你</th>
+                <th scope="col" class="th-side">${esc(l.name)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+              ${bonusRow}
+            </tbody>
+            <tfoot>
+              <tr class="row-total">
+                <th scope="row" class="th-sigma" aria-label="總分">Σ</th>
+                <td class="total-val ${r.winner === 'player' ? 'is-win' : ''}" data-total="player">${r.playerTotal}</td>
+                <td class="total-val ${r.winner === 'leader' ? 'is-win' : ''}" data-total="leader">${r.leaderTotal}</td>
+              </tr>
+            </tfoot>
+          </table>
+          <div class="score-verdict${r.winner ? ` win-${r.winner}` : ''}" data-verdict>${esc(r.text)}</div>
+        </div>
+        <div class="score-tools">
+          <details class="after score-rules">
+            <summary>算分規則提醒</summary>
+            <ul>
+              <li>藍、綠、黃牌直接填牌面分數。</li>
+              <li>公會：照一般規則比較兩邊城市（領袖開局的 2 張奇蹟算已建造）。</li>
+              <li>奇蹟：領袖的 2 張奇蹟分數照算。</li>
+              <li>金幣每 3 元 1 分（可點「金幣」旁的按鈕切換直接輸入金幣總額）。</li>
+              ${l.bonus ? `<li class="bonus">${esc(l.name)}：已自動為領袖加 5 分。</li>` : ''}
+              <li>總分同分時，藍牌分數高的一方獲勝；仍同分則共享勝利。</li>
+            </ul>
+          </details>
+          <button class="btn ghost small clear-btn" data-act="clearScores" ${r.hasAny ? '' : 'disabled'}>清空</button>
+        </div>
       </section>`;
   }
 
@@ -455,10 +696,17 @@
     } else if (modal === 'gameMenu') {
       inner = `
         <h2>時代或遊戲結束</h2>
-        <button class="btn" data-act="endAge">${S.age < 3 ? `時代 ${S.age === 1 ? 'I' : 'II'} 的牌拿完了` : '時代 III 結束，算分'}</button>
-        <p class="small">有人達成軍事或科學勝利：</p>
-        <button class="btn" data-act="supremacy" data-who="player">我勝利</button>
-        <button class="btn" data-act="supremacy" data-who="leader">${esc(leader().name)}勝利</button>`;
+        <button class="btn primary" data-act="endAge">${S.age < 3 ? `時代 ${S.age === 1 ? 'I' : 'II'} 的牌拿完了` : '時代 III 結束，算分'}</button>
+        <p class="small">有人達成軍事勝利：</p>
+        <div class="btn-row">
+          <button class="btn" data-act="supremacy" data-who="player" data-kind="military">我勝利</button>
+          <button class="btn" data-act="supremacy" data-who="leader" data-kind="military">${esc(leader().name)}勝利</button>
+        </div>
+        <p class="small">有人達成科學勝利：</p>
+        <div class="btn-row">
+          <button class="btn" data-act="supremacy" data-who="player" data-kind="science">我勝利</button>
+          <button class="btn" data-act="supremacy" data-who="leader" data-kind="science">${esc(leader().name)}勝利</button>
+        </div>`;
     } else if (modal === 'menu') {
       inner = `
         <h2>選單</h2>
@@ -489,7 +737,7 @@
     }
     $app().innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) +
       `<main>${body}</main>` + actionBar() + modalHtml();
-    const view = [S.screen, S.phase, S.age, S.current, S.leaderDrawn].join('|');
+    const view = [S.screen, S.phase, S.age, S.current, S.leaderDrawn, S.endMode].join('|');
     if (view !== lastView) { lastView = view; window.scrollTo(0, 0); }
     // A flip animation plays once; don't replay it after a reload.
     if (S.anim) { S.anim = null; save(); }
@@ -515,7 +763,10 @@
       case 'leaderDone': A.leaderDone(); break;
       case 'playerDone': A.playerDone(); break;
       case 'endAge': modal = null; A.endAge(); break;
-      case 'supremacy': modal = null; A.supremacy(el.dataset.who); break;
+      case 'supremacy': modal = null; A.supremacy(el.dataset.who, el.dataset.kind); break;
+      case 'openScoreboard': A.openScoreboard(); break;
+      case 'toggleCoinMode': A.toggleCoinMode(); break;
+      case 'clearScores': A.clearScores(); break;
       case 'gameMenu': modal = 'gameMenu'; render(); break;
       case 'undo': undo(); break;
       case 'menu': modal = 'menu'; render(); break;
@@ -525,6 +776,23 @@
       case 'doNew': modal = null; S = freshState(); H = []; save(); A.newGame(); break;
       case 'closeModal': modal = null; render(); break;
     }
+  }
+
+  function onScoreInput(e) {
+    const el = e.target;
+    if (!el.classList || !el.classList.contains('score-input')) return;
+    let digits = el.value.replace(/\D+/g, '');
+    if (digits.length > 3) digits = digits.slice(0, 3);
+    if (digits.length > 1) digits = String(parseInt(digits, 10));
+    if (el.value !== digits) el.value = digits;
+    const side = el.dataset.side;
+    const key = el.dataset.key;
+    S.scores = S.scores || { player: {}, leader: {} };
+    S.scores[side] = S.scores[side] || {};
+    if (digits === '') delete S.scores[side][key];
+    else S.scores[side][key] = parseInt(digits, 10);
+    save();
+    syncScoreDom();
   }
 
   // Keep the phone screen on while a game is running.
@@ -545,9 +813,21 @@
   // ---------- boot ----------
   load();
   document.addEventListener('click', onClick);
+  document.addEventListener('input', onScoreInput);
+  document.addEventListener('focusin', e => {
+    if (e.target && e.target.classList && e.target.classList.contains('score-input')) {
+      e.target.select();
+    }
+  });
   document.addEventListener('keydown', e => {
-    const el = e.target.closest && e.target.closest('[role=checkbox][data-act=check]');
-    if (el && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A.toggleCheck(+el.dataset.i); }
+    const chk = e.target.closest && e.target.closest('[role=checkbox][data-act=check]');
+    if (chk && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A.toggleCheck(+chk.dataset.i); return; }
+    if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('score-input')) {
+      e.preventDefault();
+      const next = document.querySelector(`.score-input[data-order="${+e.target.dataset.order + 1}"]`);
+      if (next) next.focus();
+      else e.target.blur();
+    }
   });
   document.addEventListener('visibilitychange', keepAwake);
   render();
@@ -557,5 +837,5 @@
   }
 
   // exposed for tests
-  window.__solo = { get S() { return S; }, get H() { return H; }, A, undo, render, DEC };
+  window.__solo = { get S() { return S; }, get H() { return H; }, A, undo, render, DEC, calcScore };
 })();
