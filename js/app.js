@@ -10,6 +10,7 @@
   let S = freshState();
   let H = [];          // undo stack: JSON snapshots of S
   let modal = null;
+  let scorePad = null;  // UI-only: null | { side: 'player' | 'leader', key: string }
   let lastView = '';    // UI-only: 'leader' | 'rules' | 'menu' | 'confirmNew'
 
   function freshState() {
@@ -43,6 +44,7 @@
     if (!H.length) return;
     S = JSON.parse(H.pop());
     S.anim = null;
+    scorePad = null;
     save();
     render();
   }
@@ -420,16 +422,60 @@
   const ICON_BONUS = '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10.5" fill="#b8892f" stroke="#2b1e10" stroke-width="1.6"/><path d="M14 7.5l2 4.2 4.6.6-3.4 3.2.8 4.6L14 17.9 10 20.1l.8-4.6-3.4-3.2 4.6-.6z" fill="#fff8e6"/></svg>';
   const ICON_LAUREL = '<svg viewBox="0 0 36 36" aria-hidden="true"><g fill="#f2c94c" stroke="#2b1e10" stroke-width="0.9"><path d="M16 29c-6-1.5-10-6.5-10-13 0-4.5 2-8.5 5.5-10.5l1.2 1.8C10 9 8.5 12.2 8.5 16c0 5.2 3.2 9.2 8.2 10.6z"/><path d="M20 29c6-1.5 10-6.5 10-13 0-4.5-2-8.5-5.5-10.5l-1.2 1.8c2.7 1.7 4.2 4.9 4.2 8.7 0 5.2-3.2 9.2-8.2 10.6z"/><ellipse cx="7.5" cy="14" rx="2.3" ry="4" transform="rotate(-22 7.5 14)"/><ellipse cx="8.2" cy="20" rx="2.3" ry="4" transform="rotate(-48 8.2 20)"/><ellipse cx="12" cy="25" rx="2.2" ry="3.8" transform="rotate(-70 12 25)"/><ellipse cx="10.2" cy="9.2" rx="2.1" ry="3.5" transform="rotate(10 10.2 9.2)"/><ellipse cx="28.5" cy="14" rx="2.3" ry="4" transform="rotate(22 28.5 14)"/><ellipse cx="27.8" cy="20" rx="2.3" ry="4" transform="rotate(48 27.8 20)"/><ellipse cx="24" cy="25" rx="2.2" ry="3.8" transform="rotate(70 24 25)"/><ellipse cx="25.8" cy="9.2" rx="2.1" ry="3.5" transform="rotate(-10 25.8 9.2)"/></g></svg>';
 
-  function rawScoreVal(scores, side, key) {
-    const v = scores && scores[side] ? scores[side][key] : '';
-    return v === undefined || v === null ? '' : String(v);
+  const SCORE_ROW_MAP = Object.fromEntries(SCORE_ROWS.map(r => [r.key, r]));
+  const SCORE_CELL_ORDER = [
+    ...SCORE_ROWS.map(r => ({ side: 'player', key: r.key })),
+    ...SCORE_ROWS.map(r => ({ side: 'leader', key: r.key }))
+  ];
+
+  function getTerms(scores, side, key) {
+    const v = scores && scores[side] ? scores[side][key] : null;
+    if (Array.isArray(v)) return v;
+    if (typeof v === 'number' && !Number.isNaN(v)) return [v];
+    return [];
+  }
+
+  function sumTerms(terms) {
+    let total = 0;
+    for (let i = 0; i < terms.length; i++) total += terms[i];
+    return total;
   }
 
   function rowPoints(scores, side, key, coinMode) {
-    const raw = rawScoreVal(scores, side, key);
-    const n = raw === '' ? 0 : parseInt(raw, 10) || 0;
-    if (key === 'coin' && coinMode === 'coins') return Math.floor(n / 3);
-    return n;
+    const sum = sumTerms(getTerms(scores, side, key));
+    if (key === 'coin' && coinMode === 'coins') return Math.floor(sum / 3);
+    return sum;
+  }
+
+  function cellMeta(scores, side, key, coinMode) {
+    const terms = getTerms(scores, side, key);
+    const hasVal = terms.length > 0;
+    const raw = sumTerms(terms);
+    const vp = key === 'coin' && coinMode === 'coins' ? Math.floor(raw / 3) : raw;
+    let main = hasVal ? String(raw) : '0';
+    let sub = '';
+    if (key === 'coin' && coinMode === 'coins') {
+      main = hasVal ? `${raw}元` : '0元';
+      sub = `= ${vp} 分`;
+    } else if (terms.length >= 2) {
+      sub = terms.join('+');
+    }
+    return { terms, hasVal, raw, vp, main, sub };
+  }
+
+  function padFormulaText(scores, side, key, coinMode) {
+    const m = cellMeta(scores, side, key, coinMode);
+    if (key === 'military') {
+      return m.hasVal ? `軍事 ${m.raw} 分` : '點選軍事分數';
+    }
+    if (key === 'coin' && coinMode === 'coins') {
+      if (!m.hasVal) return '點硬幣面額累加（每 3 元 1 分）';
+      return m.terms.length >= 2
+        ? `${m.terms.join(' + ')} = ${m.raw}元 → ${m.vp}分`
+        : `${m.raw}元 → ${m.vp}分`;
+    }
+    if (!m.hasVal) return '點下方數字累加';
+    return m.terms.length >= 2 ? `${m.terms.join(' + ')} = ${m.raw}` : `目前 ${m.raw} 分`;
   }
 
   function calcScore() {
@@ -442,7 +488,7 @@
     let hasAny = false;
 
     for (const r of SCORE_ROWS) {
-      if (rawScoreVal(scores, 'player', r.key) !== '' || rawScoreVal(scores, 'leader', r.key) !== '') {
+      if (getTerms(scores, 'player', r.key).length || getTerms(scores, 'leader', r.key).length) {
         hasAny = true;
       }
       playerTotal += rowPoints(scores, 'player', r.key, coinMode);
@@ -451,8 +497,6 @@
 
     const playerBlue = rowPoints(scores, 'player', 'blue', coinMode);
     const leaderBlue = rowPoints(scores, 'leader', 'blue', coinMode);
-    const playerCoinVp = rowPoints(scores, 'player', 'coin', coinMode);
-    const leaderCoinVp = rowPoints(scores, 'leader', 'coin', coinMode);
 
     let winner = null; // 'player' | 'leader' | 'tie' | null
     let tiebreaker = false;
@@ -460,8 +504,8 @@
 
     if (!hasAny) {
       text = bonus
-        ? `填入各項分數即可自動計分（已計入${l.name} +5 分）`
-        : '填入各項分數，自動計算總分與勝負';
+        ? `點選任一格即可按鍵累加（已計入${l.name} +5 分）`
+        : '點選任一格即可按鍵累加分數';
     } else if (playerTotal > leaderTotal) {
       winner = 'player';
       text = `你獲勝！（${playerTotal} : ${leaderTotal}，贏 ${playerTotal - leaderTotal} 分）`;
@@ -484,19 +528,44 @@
 
     return {
       playerTotal, leaderTotal, playerBlue, leaderBlue,
-      playerCoinVp, leaderCoinVp, bonus, hasAny, winner, tiebreaker, text
+      bonus, hasAny, winner, tiebreaker, text
     };
   }
 
-  function syncScoreDom() {
+  function syncCellDom(side, key) {
+    const scores = S.scores || { player: {}, leader: {} };
+    const coinMode = S.scoreCoinMode || 'vp';
+    const btn = document.querySelector(`.score-cell-btn[data-side="${side}"][data-key="${key}"]`);
+    if (!btn) return;
+    const m = cellMeta(scores, side, key, coinMode);
+    btn.classList.toggle('empty', !m.hasVal);
+    const valEl = btn.querySelector('.cell-val');
+    if (valEl) valEl.textContent = m.main;
+    let subEl = btn.querySelector('.cell-sub');
+    if (m.sub) {
+      if (!subEl) {
+        subEl = document.createElement('span');
+        subEl.className = 'cell-sub';
+        btn.appendChild(subEl);
+      }
+      subEl.textContent = m.sub;
+    } else if (subEl) {
+      subEl.remove();
+    }
+  }
+
+  function syncScoreDom(changedCells) {
+    const scores = S.scores || { player: {}, leader: {} };
+    const coinMode = S.scoreCoinMode || 'vp';
+    if (changedCells) {
+      for (const c of changedCells) syncCellDom(c.side, c.key);
+    }
     const r = calcScore();
     const pEl = document.querySelector('[data-total="player"]');
     const lEl = document.querySelector('[data-total="leader"]');
     const vEl = document.querySelector('[data-verdict]');
     const blueRow = document.querySelector('[data-score-row="blue"]');
     const clearBtn = document.querySelector('[data-act="clearScores"]');
-    const pCoinEl = document.querySelector('[data-coin-vp="player"]');
-    const lCoinEl = document.querySelector('[data-coin-vp="leader"]');
 
     if (pEl) {
       pEl.textContent = String(r.playerTotal);
@@ -516,12 +585,99 @@
     if (clearBtn) {
       clearBtn.disabled = !r.hasAny;
     }
-    if (pCoinEl) {
-      pCoinEl.textContent = `= ${r.playerCoinVp} 分`;
+
+    if (scorePad) {
+      const { side, key } = scorePad;
+      const m = cellMeta(scores, side, key, coinMode);
+      const exprEl = document.querySelector('[data-pad-expr]');
+      if (exprEl) exprEl.textContent = padFormulaText(scores, side, key, coinMode);
+      const popBtn = document.querySelector('[data-act="popTerm"]');
+      if (popBtn) popBtn.disabled = !m.hasVal;
+      const clrBtn = document.querySelector('[data-act="clearCell"]');
+      if (clrBtn) clrBtn.disabled = !m.hasVal;
+      if (key === 'military') {
+        document.querySelectorAll('[data-act="setMil"]').forEach(b => {
+          b.classList.toggle('active', m.hasVal && m.raw === +b.dataset.val);
+        });
+      }
     }
-    if (lCoinEl) {
-      lCoinEl.textContent = `= ${r.leaderCoinVp} 分`;
+  }
+
+  function mutateScore(fn) {
+    if (!scorePad) return;
+    const { side, key } = scorePad;
+    S.scores = S.scores || { player: {}, leader: {} };
+    S.scores[side] = S.scores[side] || {};
+    const changed = [{ side, key }];
+    fn(side, key, changed);
+    save();
+    syncScoreDom(changed);
+  }
+
+  function scrollActiveCell() {
+    if (!scorePad) return;
+    const el = document.querySelector(`.score-cell-btn[data-side="${scorePad.side}"][data-key="${scorePad.key}"]`);
+    if (el && el.scrollIntoView) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+  }
+
+  function scorePadHtml() {
+    if (S.screen !== 'end' || S.endMode !== 'civil' || !scorePad || modal) return '';
+    const { side, key } = scorePad;
+    const l = leader();
+    const scores = S.scores || { player: {}, leader: {} };
+    const coinMode = S.scoreCoinMode || 'vp';
+    const row = SCORE_ROW_MAP[key];
+    const m = cellMeta(scores, side, key, coinMode);
+    const sideName = side === 'player' ? '你' : l.name;
+    const idx = SCORE_CELL_ORDER.findIndex(c => c.side === side && c.key === key);
+    const isFirst = idx <= 0;
+    const isLast = idx >= SCORE_CELL_ORDER.length - 1;
+
+    let keysHtml = '';
+    if (key === 'military') {
+      const vals = [0, 2, 5, 10];
+      keysHtml = `<div class="pad-keys mil-keys">${vals.map(v =>
+        `<button type="button" class="pad-key mil-key ${m.hasVal && m.raw === v ? 'active' : ''}" data-act="setMil" data-val="${v}">${v} 分</button>`
+      ).join('')}</div>`;
+    } else if (key === 'coin' && coinMode === 'coins') {
+      const vals = [1, 3, 6, 10, 20];
+      keysHtml = `<div class="pad-keys coin-keys">${vals.map(v =>
+        `<button type="button" class="pad-key" data-act="addTerm" data-val="${v}">+${v}元</button>`
+      ).join('')}</div>`;
+    } else {
+      const vals = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      keysHtml = `<div class="pad-keys">${vals.map(v =>
+        `<button type="button" class="pad-key" data-act="addTerm" data-val="${v}">+${v}</button>`
+      ).join('')}</div>`;
+    }
+
+    const popBtn = key === 'military'
+      ? ''
+      : `<button type="button" class="pad-ctl" data-act="popTerm" ${m.hasVal ? '' : 'disabled'}>⌫ 退一筆</button>`;
+    const nextBtn = isLast
+      ? '<button type="button" class="pad-ctl primary" data-act="closePad">完成 ✓</button>'
+      : '<button type="button" class="pad-ctl primary" data-act="stepCell" data-dir="1">下一項 ↓</button>';
+
+    return `
+      <div class="scorepad-dock" role="region" aria-label="快速累加鍵盤">
+        <div class="pad-head">
+          <div class="pad-title">
+            <span class="pad-icon">${row.icon}</span>
+            <span class="pad-who">${esc(sideName)}・${row.label}</span>
+          </div>
+          <div class="pad-expr" data-pad-expr>${esc(padFormulaText(scores, side, key, coinMode))}</div>
+          <button type="button" class="pad-close" data-act="closePad" aria-label="收起鍵盤">✕</button>
+        </div>
+        ${keysHtml}
+        <div class="pad-controls">
+          ${popBtn}
+          <button type="button" class="pad-ctl" data-act="clearCell" ${m.hasVal ? '' : 'disabled'}>歸零</button>
+          <button type="button" class="pad-ctl" data-act="stepCell" data-dir="-1" ${isFirst ? 'disabled' : ''}>↑ 上一項</button>
+          ${nextBtn}
+        </div>
+      </div>`;
   }
 
   function screenEnd() {
@@ -549,18 +705,26 @@
     const scores = S.scores || { player: {}, leader: {} };
     const coinMode = S.scoreCoinMode || 'vp';
     const r = calcScore();
-    const rowCount = SCORE_ROWS.length;
 
-    const rowsHtml = SCORE_ROWS.map((row, idx) => {
-      const pVal = rawScoreVal(scores, 'player', row.key);
-      const lVal = rawScoreVal(scores, 'leader', row.key);
+    const cellBtn = (side, row) => {
+      const m = cellMeta(scores, side, row.key, coinMode);
+      const isActive = scorePad && scorePad.side === side && scorePad.key === row.key;
+      const sideName = side === 'player' ? '你' : l.name;
+      return `
+        <button type="button" class="score-cell-btn${m.hasVal ? '' : ' empty'}${isActive ? ' is-active' : ''}"
+          data-act="pickCell" data-side="${side}" data-key="${row.key}"
+          aria-label="${esc(sideName)}的${row.label}，目前 ${m.main}"
+          aria-pressed="${!!isActive}">
+          <span class="cell-val">${esc(m.main)}</span>
+          ${m.sub ? `<span class="cell-sub">${esc(m.sub)}</span>` : ''}
+        </button>`;
+    };
+
+    const rowsHtml = SCORE_ROWS.map(row => {
       const isCoin = row.key === 'coin';
       const coinToggle = isCoin
         ? `<button type="button" class="coin-toggle ${coinMode === 'coins' ? 'on' : ''}" data-act="toggleCoinMode" aria-label="切換金幣輸入方式">${coinMode === 'coins' ? '元÷3' : '填分'}</button>`
         : '';
-      const placeholder = isCoin && coinMode === 'coins' ? '元' : '0';
-      const pHint = isCoin && coinMode === 'coins' ? `<span class="coin-vp" data-coin-vp="player">= ${r.playerCoinVp} 分</span>` : '';
-      const lHint = isCoin && coinMode === 'coins' ? `<span class="coin-vp" data-coin-vp="leader">= ${r.leaderCoinVp} 分</span>` : '';
       const tieCls = row.key === 'blue' && r.tiebreaker ? ' tiebreak' : '';
 
       return `
@@ -571,20 +735,8 @@
               <span class="cat-text">${row.label}${coinToggle}</span>
             </div>
           </th>
-          <td class="score-cell">
-            <input class="score-input" type="text" inputmode="numeric" pattern="[0-9]*"
-              autocomplete="off" enterkeyhint="next"
-              data-side="player" data-key="${row.key}" data-order="${idx}"
-              aria-label="你的${row.label}分數" placeholder="${placeholder}" value="${esc(pVal)}">
-            ${pHint}
-          </td>
-          <td class="score-cell">
-            <input class="score-input" type="text" inputmode="numeric" pattern="[0-9]*"
-              autocomplete="off" enterkeyhint="${idx === rowCount - 1 ? 'done' : 'next'}"
-              data-side="leader" data-key="${row.key}" data-order="${rowCount + idx}"
-              aria-label="${esc(l.name)}的${row.label}分數" placeholder="${placeholder}" value="${esc(lVal)}">
-            ${lHint}
-          </td>
+          <td class="score-cell">${cellBtn('player', row)}</td>
+          <td class="score-cell">${cellBtn('leader', row)}</td>
         </tr>`;
     }).join('');
 
@@ -629,10 +781,10 @@
           <details class="after score-rules">
             <summary>算分規則提醒</summary>
             <ul>
-              <li>藍、綠、黃牌直接填牌面分數。</li>
+              <li>點任一格後，直接按卡片分數累加（例：藍牌點 +3、+4、+5）。</li>
               <li>公會：照一般規則比較兩邊城市（領袖開局的 2 張奇蹟算已建造）。</li>
               <li>奇蹟：領袖的 2 張奇蹟分數照算。</li>
-              <li>金幣每 3 元 1 分（可點「金幣」旁的按鈕切換直接輸入金幣總額）。</li>
+              <li>金幣每 3 元 1 分（點「金幣」旁的按鈕可切換用 1/3/6 元硬幣累加）。</li>
               ${l.bonus ? `<li class="bonus">${esc(l.name)}：已自動為領袖加 5 分。</li>` : ''}
               <li>總分同分時，藍牌分數高的一方獲勝；仍同分則共享勝利。</li>
             </ul>
@@ -645,6 +797,7 @@
   // The buttons that move the game on live in a bar fixed to the bottom of
   // the screen, so they are always reachable without scrolling.
   function actionBar() {
+    if (S.screen === 'end' && S.endMode === 'civil' && scorePad && !modal) return '';
     const b = (act, label, cls, extra) =>
       `<button class="btn ${cls || ''}" data-act="${act}" ${extra || ''}>${label}</button>`;
     const more = '<button class="btn more" data-act="gameMenu" aria-label="時代結束或遊戲結束"><span>時代</span><span>結束</span></button>';
@@ -726,6 +879,7 @@
 
   // ---------- render ----------
   function render() {
+    if (S.screen !== 'end' || S.endMode !== 'civil') scorePad = null;
     let body = '';
     switch (S.screen) {
       case 'pick': body = screenPick(); break;
@@ -735,8 +889,11 @@
       case 'end': body = screenEnd(); break;
       default: body = screenHome();
     }
-    $app().innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) +
-      `<main>${body}</main>` + actionBar() + modalHtml();
+    const padOpen = !!(S.screen === 'end' && S.endMode === 'civil' && scorePad && !modal);
+    const appEl = $app();
+    appEl.classList.toggle('pad-open', padOpen);
+    appEl.innerHTML = (S.screen === 'home' ? '' : `<div class="top">${header()}${opponent()}</div>`) +
+      `<main>${body}</main>` + actionBar() + scorePadHtml() + modalHtml();
     const view = [S.screen, S.phase, S.age, S.current, S.leaderDrawn, S.endMode].join('|');
     if (view !== lastView) { lastView = view; window.scrollTo(0, 0); }
     // A flip animation plays once; don't replay it after a reload.
@@ -751,7 +908,7 @@
     if (el.classList.contains('modal') && e.target.closest('[data-stop]')) return;
     const act = el.dataset.act;
     switch (act) {
-      case 'newGame': modal = null; A.newGame(); break;
+      case 'newGame': modal = null; scorePad = null; A.newGame(); break;
       case 'pick': A.pickLeader(el.dataset.id, false); break;
       case 'random': A.randomLeader(); break;
       case 'backToPick': A.backToPick(); break;
@@ -766,33 +923,78 @@
       case 'supremacy': modal = null; A.supremacy(el.dataset.who, el.dataset.kind); break;
       case 'openScoreboard': A.openScoreboard(); break;
       case 'toggleCoinMode': A.toggleCoinMode(); break;
-      case 'clearScores': A.clearScores(); break;
+      case 'clearScores': scorePad = null; A.clearScores(); break;
+      case 'pickCell':
+        scorePad = { side: el.dataset.side, key: el.dataset.key };
+        render();
+        scrollActiveCell();
+        break;
+      case 'closePad':
+        scorePad = null;
+        render();
+        break;
+      case 'stepCell': {
+        if (!scorePad) break;
+        const cur = SCORE_CELL_ORDER.findIndex(c => c.side === scorePad.side && c.key === scorePad.key);
+        const next = cur + (+el.dataset.dir);
+        if (next < 0) break;
+        if (next >= SCORE_CELL_ORDER.length) {
+          scorePad = null;
+          render();
+        } else {
+          scorePad = { side: SCORE_CELL_ORDER[next].side, key: SCORE_CELL_ORDER[next].key };
+          render();
+          scrollActiveCell();
+        }
+        break;
+      }
+      case 'addTerm': {
+        const val = +el.dataset.val;
+        mutateScore((side, key) => {
+          const terms = getTerms(S.scores, side, key).slice();
+          if (sumTerms(terms) + val > 999) return;
+          terms.push(val);
+          S.scores[side][key] = terms;
+        });
+        break;
+      }
+      case 'setMil': {
+        const val = +el.dataset.val;
+        mutateScore((side, key, changed) => {
+          S.scores[side][key] = [val];
+          if (val > 0) {
+            const other = side === 'player' ? 'leader' : 'player';
+            S.scores[other] = S.scores[other] || {};
+            if (getTerms(S.scores, other, 'military').length) {
+              delete S.scores[other].military;
+              changed.push({ side: other, key: 'military' });
+            }
+          }
+        });
+        break;
+      }
+      case 'popTerm':
+        mutateScore((side, key) => {
+          const terms = getTerms(S.scores, side, key).slice();
+          terms.pop();
+          if (terms.length) S.scores[side][key] = terms;
+          else delete S.scores[side][key];
+        });
+        break;
+      case 'clearCell':
+        mutateScore((side, key) => {
+          delete S.scores[side][key];
+        });
+        break;
       case 'gameMenu': modal = 'gameMenu'; render(); break;
       case 'undo': undo(); break;
       case 'menu': modal = 'menu'; render(); break;
       case 'rules': modal = 'rules'; render(); break;
       case 'showLeader': modal = 'leader'; render(); break;
       case 'confirmNew': modal = 'confirmNew'; render(); break;
-      case 'doNew': modal = null; S = freshState(); H = []; save(); A.newGame(); break;
+      case 'doNew': modal = null; scorePad = null; S = freshState(); H = []; save(); A.newGame(); break;
       case 'closeModal': modal = null; render(); break;
     }
-  }
-
-  function onScoreInput(e) {
-    const el = e.target;
-    if (!el.classList || !el.classList.contains('score-input')) return;
-    let digits = el.value.replace(/\D+/g, '');
-    if (digits.length > 3) digits = digits.slice(0, 3);
-    if (digits.length > 1) digits = String(parseInt(digits, 10));
-    if (el.value !== digits) el.value = digits;
-    const side = el.dataset.side;
-    const key = el.dataset.key;
-    S.scores = S.scores || { player: {}, leader: {} };
-    S.scores[side] = S.scores[side] || {};
-    if (digits === '') delete S.scores[side][key];
-    else S.scores[side][key] = parseInt(digits, 10);
-    save();
-    syncScoreDom();
   }
 
   // Keep the phone screen on while a game is running.
@@ -813,20 +1015,20 @@
   // ---------- boot ----------
   load();
   document.addEventListener('click', onClick);
-  document.addEventListener('input', onScoreInput);
-  document.addEventListener('focusin', e => {
-    if (e.target && e.target.classList && e.target.classList.contains('score-input')) {
-      e.target.select();
-    }
-  });
   document.addEventListener('keydown', e => {
     const chk = e.target.closest && e.target.closest('[role=checkbox][data-act=check]');
     if (chk && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); A.toggleCheck(+chk.dataset.i); return; }
-    if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('score-input')) {
-      e.preventDefault();
-      const next = document.querySelector(`.score-input[data-order="${+e.target.dataset.order + 1}"]`);
-      if (next) next.focus();
-      else e.target.blur();
+    if (scorePad && !modal) {
+      if (e.key === 'Escape') { e.preventDefault(); scorePad = null; render(); }
+      else if (e.key === 'Backspace' && scorePad.key !== 'military') {
+        e.preventDefault();
+        mutateScore((side, key) => {
+          const terms = getTerms(S.scores, side, key).slice();
+          terms.pop();
+          if (terms.length) S.scores[side][key] = terms;
+          else delete S.scores[side][key];
+        });
+      }
     }
   });
   document.addEventListener('visibilitychange', keepAwake);
